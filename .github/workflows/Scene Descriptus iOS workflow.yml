@@ -1,0 +1,48 @@
+name: Build Scene Descriptus iOS IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: |
+          set -euo pipefail
+          swiftc Shared/Models.swift Shared/ModelCatalog.swift Tests/main.swift -o /tmp/tests && /tmp/tests
+      - name: Install XcodeGen and decode icon
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          base64 -D -i App/Assets.xcassets/AppIcon.appiconset/icon.png.b64 -o App/Assets.xcassets/AppIcon.appiconset/icon.png
+          xcodegen generate
+      - name: Build unsigned
+        run: |
+          set -euo pipefail
+          xcodebuild -project SceneDescriptus.xcodeproj -scheme SceneDescriptus -configuration Release -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -derivedDataPath build-dd build 2>&1 | tee xcodebuild.log
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+      - name: Package and verify IPA
+        run: |
+          set -euo pipefail
+          APP=build-dd/Build/Products/Release-iphoneos/SceneDescriptus.app
+          test -x "$APP/SceneDescriptus"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" | grep -qx nz.charlie.scenedescriptus
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -qx 1.1.0
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry SceneDescriptus-iOS-1.1.0-unsigned.ipa Payload
+          unzip -l SceneDescriptus-iOS-1.1.0-unsigned.ipa | grep -q "Payload/SceneDescriptus.app/SceneDescriptus"
+          ls -lh SceneDescriptus-iOS-1.1.0-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SceneDescriptus-iOS-ipa
+          path: SceneDescriptus-iOS-1.1.0-unsigned.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: warn
