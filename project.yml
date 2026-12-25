@@ -1,0 +1,23 @@
+name: SceneDescriptus
+options:
+  bundleIdPrefix: nz.charlie
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  SceneDescriptus:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nz.charlie.scenedescriptus
+        PRODUCT_NAME: SceneDescriptus
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "2"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
