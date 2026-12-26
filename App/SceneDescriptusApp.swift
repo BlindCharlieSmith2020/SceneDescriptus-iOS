@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.1.0 build 2. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.2.0 build 4. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -60,6 +60,55 @@ import UniformTypeIdentifiers
         } catch { announce("Error describing video: \(error.localizedDescription)") }
         busy = false
     }
+
+    func describeYouTube(_ raw: String) async {
+        guard let id = parseYouTubeId(raw) else {
+            announce("Error. That is not a recognisable YouTube link. Paste a watch, shorts, live or youtu.be link."); return
+        }
+        busy = true; cues = []
+        announce("Describing YouTube video from captions, in 5 minute chunks, any length. The video itself is not downloaded.")
+        do {
+            var title = "YouTube video"
+            let watch = "https://www.youtube.com/watch?v=" + id
+            if let enc = watch.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let u = URL(string: "https://www.youtube.com/oembed?url=" + enc + "&format=json"),
+               let (d, _) = try? await URLSession.shared.data(from: u),
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                title = (obj["title"] as? String) ?? title
+                if let a = obj["author_name"] as? String { announce("Video: " + title + ", by " + a + ".") }
+            }
+            fileName = title
+            guard let listURL = URL(string: "https://www.youtube.com/api/timedtext?v=" + id + "&type=list") else { throw URLError(.badURL) }
+            let (ld, _) = try await URLSession.shared.data(from: listURL)
+            let list = String(data: ld, encoding: .utf8) ?? ""
+            guard let track = pickCaptionTrack(list) else {
+                announce("Error. No public captions are offered for this video. Download your own copy lawfully and import it for frame description.")
+                busy = false; return
+            }
+            announce("Using " + track.lang + " captions. Downloading caption text only.")
+            var q = "https://www.youtube.com/api/timedtext?v=" + id + "&lang=" + track.lang
+            if let n = track.name, let enc = n.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { q += "&name=" + enc }
+            guard let capURL = URL(string: q) else { throw URLError(.badURL) }
+            let (cd, _) = try await URLSession.shared.data(from: capURL)
+            let cuesIn = parseTimedText(String(data: cd, encoding: .utf8) ?? "")
+            if cuesIn.isEmpty {
+                announce("Error. Caption track was empty. Import a lawfully downloaded copy for frame description.")
+                busy = false; return
+            }
+            let chunks = chunkCaptions(cuesIn, chunk: 300)
+            let total = cuesIn.map { $0.start + $0.dur }.max() ?? 0
+            announce("Captions cover " + fmtTime(total) + ", " + String(chunks.count) + " chunks of 5 minutes.")
+            for (i, ch) in chunks.enumerated() {
+                cues.append(Cue(start: ch.start, end: ch.end, text: ch.text, kind: "youtube captions"))
+                announce("Chunk " + String(i + 1) + " of " + String(chunks.count) + ", " + fmtTime(ch.start) + " to " + fmtTime(ch.end) + ".")
+            }
+            announce("YouTube description done. " + String(chunks.count) + " chunks for " + title + ". Timeline and export are ready.")
+            speak("Done. " + String(chunks.count) + " chunks. First: " + (cues.first?.text ?? "none"))
+        } catch {
+            announce("YouTube description error. " + error.localizedDescription)
+        }
+        busy = false
+    }
     func transcribe(url: URL, dur: Double) async {
         announce("Transcribing speech on device if available.")
         let auth = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
@@ -82,13 +131,21 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @StateObject var m = Model()
     @StateObject var dl = ModelDownloader()
+    @StateObject var rt = RuntimeDownloader()
     @State var importing = false
+    @State var youtubeLink = ""
     @State var exportText = ""
     @State var exporting = false
     var body: some View {
         NavigationStack {
             List {
                 Section("Status") { Text(m.status).accessibilityLabel(m.status) }
+                Section("YouTube video, any length") {
+                    Text("Paste a link to a video you may access. Public captions are described in 5 minute chunks, however long it is. The video itself is not downloaded. For pictures, import a lawfully downloaded copy below.")
+                    TextField("YouTube link", text: $youtubeLink)
+                        .accessibilityLabel("YouTube link")
+                    Button("Describe YouTube video from captions") { Task { await m.describeYouTube(youtubeLink) } }
+                }
                 Section("Video") {
                     Text(m.fileName)
                     Button("Import video from Files") { importing = true }
@@ -112,6 +169,21 @@ struct ContentView: View {
                     Button("Export WebVTT") { exportText = makeVTT(m.cues); exporting = true }
                     Button("Export plain text") { exportText = makeTXT(m.cues); exporting = true }
                 }
+                Section("Runtime and dependencies") {
+                    Text(rt.bundledRuntimeReport())
+                    Text(rt.message)
+                    ForEach(runtimeCatalog) { e in
+                        VStack(alignment:.leading) {
+                            Text(e.name); Text(e.note)
+                            HStack {
+                                Button("Download and install \(e.name)") { rt.announce = m.announce; rt.download(e) }
+                                Button("Pause") { rt.pause(e) }
+                                Button("Delete") { rt.delete(e) }
+                            }
+                        }
+                    }
+                    Text("iOS limit, stated plainly: models, tokenizers and CoreML data can download and install in-app, but executable MLX/llama code cannot be downloaded and run unsigned. It must be bundled and signed into the next IPA; these buttons fetch the exact dependency archives and check what is bundled.")
+                }
                 Section("Download a model, optional") {
                     Text(DeviceCheck.current().summary)
                     Text(dl.message)
@@ -131,7 +203,7 @@ struct ContentView: View {
                     Text("Honest limit: catalogue and downloader are ready, but MLX/llama inference runtime is not bundled yet, so a downloaded model cannot describe frames in this build. Apple Vision fallback stays active. Ship-empty, nothing bundled.")
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.1.0 build 2. On-device Vision OCR and classification, on-device speech if available. No cloud, no uploads, ship-empty. LiveContainer: normal app, import via Files.")
+                    Text("Version 1.2.0 build 4. On-device Vision OCR and classification, on-device speech if available. No cloud, no uploads, ship-empty. LiveContainer: normal app, import via Files.")
                     Text("Honest limit: Apple Vision labels are simpler than Ollama vision on laptop. Text reading is strong; scene meaning is basic.")
                 }
             }.navigationTitle("Scene Descriptus")

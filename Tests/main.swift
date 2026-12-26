@@ -23,3 +23,11 @@ for e in modelCatalog {
 }
 for e in modelCatalog { print("catalogue \(e.id): \(e.files.count) files, \(e.totalBytes) bytes, verdict: \(modelVerdict(e, ramGB: 12, ios: 27.4, freeMB: 100000))") }
 print("catalogue tests passed")
+// YouTube any length
+assert(parseYouTubeId("https://www.youtube.com/watch?v=jNQXAC9IVRw&t=3") == "jNQXAC9IVRw")
+assert(parseYouTubeId("https://youtu.be/jNQXAC9IVRw") == "jNQXAC9IVRw")
+assert(parseYouTubeId("https://www.youtube.com/shorts/jNQXAC9IVRw") == "jNQXAC9IVRw")
+assert(parseYouTubeId("nope") == nil)
+assert(chunkRanges(duration: 36000, chunk: 300).count == 120)
+assert(parseTimedText("<transcript><text start=\"0\" dur=\"2\">Hi &amp; bye</text></transcript>").first?.text == "Hi & bye")
+print("youtube tests passed")
