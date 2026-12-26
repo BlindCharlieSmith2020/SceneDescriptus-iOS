@@ -21,4 +21,5 @@ for e in modelCatalog {
     let v = modelVerdict(e, ramGB: 12, ios: 27.4, freeMB: 100000)
     assert(!v.contains("Not"), "\(e.id): \(v)")
 }
+for e in modelCatalog { print("catalogue \(e.id): \(e.files.count) files, \(e.totalBytes) bytes, verdict: \(modelVerdict(e, ramGB: 12, ios: 27.4, freeMB: 100000))") }
 print("catalogue tests passed")
