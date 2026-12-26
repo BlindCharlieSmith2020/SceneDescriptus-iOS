@@ -53,7 +53,7 @@ let smolVLM500Entry: ModelEntry = ModelEntry(id:"smolvlm-500m", name:"SmolVLM 50
 let modelCatalog: [ModelEntry] = [smolVLM2Entry, fastVLMEntry, smolVLM500Entry]
 func modelVerdict(_ e: ModelEntry, ramGB: Double, ios: Double, freeMB: Double) -> String {
     if ios < e.minIOS { return "Not recommended: needs iOS \(e.minIOS), this device has \(ios)." }
-    if ramGB < e.minRAMGB { return "Not recommended: needs about \(e.minRAMGB) GB RAM, this device has \(String(format:\"%.1f\",ramGB)) GB." }
+    if ramGB < e.minRAMGB { return "Not recommended: needs about \(e.minRAMGB) GB RAM, this device has \(String(format:"%.1f",ramGB)) GB." }
     if freeMB < Double(e.sizeMB) * 1.5 { return "Not enough free storage: needs about \(Int(Double(e.sizeMB)*1.5)) MB free including working space." }
     return e.recommended ? "Recommended for this device." : "Should fit this device."
 }
