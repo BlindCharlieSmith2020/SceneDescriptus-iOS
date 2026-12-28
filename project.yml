@@ -10,10 +10,11 @@ targets:
     sources: [App, Shared]
     dependencies:
       # Built in CI from pinned llama.cpp source (build-xcframework.sh
-      # ios-device, includes libmtmd). Statically linked into the app
-      # binary, so it is signed with the IPA; models stay ship-empty.
+      # ios-device, includes libmtmd). That script produces a DYNAMIC
+      # framework (@rpath/llama.framework/llama), so it must be embedded
+      # in the app or dyld kills the app at launch; models stay ship-empty.
       - framework: Vendor/llama.xcframework
-        embed: false
+        embed: true
       - sdk: Metal.framework
       - sdk: Accelerate.framework
       - sdk: Foundation.framework
@@ -33,3 +34,4 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: App/BridgingHeader.h
         CLANG_CXX_LANGUAGE_STANDARD: "c++17"
         OTHER_LDFLAGS: "$(inherited) -lc++"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
