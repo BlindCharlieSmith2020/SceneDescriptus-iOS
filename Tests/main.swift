@@ -31,3 +31,12 @@ assert(parseYouTubeId("nope") == nil)
 assert(chunkRanges(duration: 36000, chunk: 300).count == 120)
 assert(parseTimedText("<transcript><text start=\"0\" dur=\"2\">Hi &amp; bye</text></transcript>").first?.text == "Hi & bye")
 print("youtube tests passed")
+
+// Bundled llama.cpp runtime: only the GGUF entry has a runnable pair
+assert(ggufPair(modelCatalog[0]) != nil)
+assert(ggufPair(modelCatalog[0])!.model.path == "SmolVLM2-256M-Video-Instruct-Q4_K_M.gguf")
+assert(ggufPair(modelCatalog[0])!.mmproj.path.contains("mmproj"))
+assert(ggufPair(modelCatalog[1]) == nil)
+assert(ggufPair(modelCatalog[2]) == nil)
+assert(modelCatalog[0].runtime.contains("bundled"))
+print("gguf runtime tests passed")

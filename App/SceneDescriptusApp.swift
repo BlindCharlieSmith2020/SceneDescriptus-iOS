@@ -8,13 +8,16 @@ import UniformTypeIdentifiers
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.2.0 build 4. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.4.0 build 6. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
     @Published var useOCR = true
     @Published var useClassify = true
     @Published var useSpeech = true
+    @Published var useDownloadedModel = true
+    private let llama = LlamaDescriber()
+    var modelsDir: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Models") }
     @Published var fileName = "No video imported"
     private let synth = AVSpeechSynthesizer()
     func announce(_ s: String) { status = s; UIAccessibility.post(notification: .announcement, argument: s) }
@@ -22,7 +25,18 @@ import UniformTypeIdentifiers
     func describe(url: URL) async {
         busy = true; cues = []; fileName = url.lastPathComponent
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-        announce("Describing \(fileName). Extracting frames every \(Int(interval)) seconds.")
+        var modelEntry: ModelEntry? = nil
+        if useDownloadedModel, let entry = LlamaDescriber.downloadedGGUFEntry(modelsDir: modelsDir) {
+            announce("Loading downloaded vision model \(entry.name) with bundled llama.cpp runtime. This can take a while first time.")
+            let dir = modelsDir
+            let loaded = await Task.detached(priority: .userInitiated) { [llama] in
+                llama.load(entry: entry, modelsDir: dir)
+            }.value
+            if loaded { modelEntry = entry }
+            else { announce("Vision model load failed: \(llama.lastError ?? "unknown error") Apple Vision fallback will be used.") }
+        }
+        defer { llama.unload() }
+        announce("Describing \(fileName). Extracting frames every \(Int(interval)) seconds." + (modelEntry != nil ? " Using downloaded model \(modelEntry!.name)." : " Using Apple Vision fallback."))
         let asset = AVURLAsset(url: url)
         do {
             let dur = try await asset.load(.duration).seconds
@@ -34,7 +48,15 @@ import UniformTypeIdentifiers
                 let time = CMTime(seconds: t, preferredTimescale: 600)
                 if let cg = try? await gen.image(at: time).image {
                     var parts: [String] = []
-                    if useClassify {
+                    if modelEntry != nil {
+                        let prompt = "Describe this video frame in detail for a blind viewer: people, actions, setting, objects, colours and any visible text. Be concrete, two or three sentences."
+                        let described = await Task.detached(priority: .userInitiated) { [llama] in
+                            llama.describe(cgImage: cg, prompt: prompt)
+                        }.value
+                        if let described, !described.isEmpty { parts.append(described) }
+                        else { announce("Vision model failed on frame at \(fmtTime(t)): \(llama.lastError ?? "unknown error") Using Apple Vision for this frame.") }
+                    }
+                    if useClassify && parts.isEmpty {
                         let req = VNClassifyImageRequest(); let h = VNImageRequestHandler(cgImage: cg)
                         try? h.perform([req])
                         let labels = (req.results ?? []).filter { $0.confidence > 0.25 }.prefix(3).map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
@@ -157,6 +179,7 @@ struct ContentView: View {
                     Toggle("Read text on screen, OCR", isOn: $m.useOCR)
                     Toggle("Classify scene", isOn: $m.useClassify)
                     Toggle("Transcribe speech on device", isOn: $m.useSpeech)
+                    Toggle("Use downloaded vision model when available", isOn: $m.useDownloadedModel)
                 }
                 Section("Timeline, \(m.cues.count) entries") {
                     ForEach(m.cues) { c in
@@ -182,7 +205,7 @@ struct ContentView: View {
                             }
                         }
                     }
-                    Text("iOS limit, stated plainly: models, tokenizers and CoreML data can download and install in-app, but executable MLX/llama code cannot be downloaded and run unsigned. It must be bundled and signed into the next IPA; these buttons fetch the exact dependency archives and check what is bundled.")
+                    Text("llama.cpp with libmtmd vision is bundled and signed into this IPA, so the downloaded SmolVLM2 GGUF model can describe frames. MLX is not bundled: MLX models below are download-only for now. Source archive buttons are optional inspection only; nothing downloaded is executed.")
                 }
                 Section("Download a model, optional") {
                     Text(DeviceCheck.current().summary)
@@ -200,11 +223,11 @@ struct ContentView: View {
                             }
                         }
                     }
-                    Text("Honest limit: catalogue and downloader are ready, but MLX/llama inference runtime is not bundled yet, so a downloaded model cannot describe frames in this build. Apple Vision fallback stays active. Ship-empty, nothing bundled.")
+                    Text("Ship-empty: no model is bundled. Download SmolVLM2 256M GGUF (model + mmproj) and it will describe imported video frames on-device with the bundled llama.cpp runtime. FastVLM and SmolVLM 500M are MLX/safetensors and cannot run yet. Apple Vision fallback stays active when no GGUF model is downloaded.")
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.2.0 build 4. On-device Vision OCR and classification, on-device speech if available. No cloud, no uploads, ship-empty. LiveContainer: normal app, import via Files.")
-                    Text("Honest limit: Apple Vision labels are simpler than Ollama vision on laptop. Text reading is strong; scene meaning is basic.")
+                    Text("Version 1.4.0 build 6. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Honest limit: SmolVLM2 256M is a small model; descriptions will be simpler than Ollama vision on laptop, and frame description may be slow. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")
             .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]) { r in

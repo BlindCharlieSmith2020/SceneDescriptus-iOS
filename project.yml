@@ -2,22 +2,34 @@ name: SceneDescriptus
 options:
   bundleIdPrefix: nz.charlie
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "16.4"
 targets:
   SceneDescriptus:
     type: application
     platform: iOS
     sources: [App, Shared]
+    dependencies:
+      # Built in CI from pinned llama.cpp source (build-xcframework.sh
+      # ios-device, includes libmtmd). Statically linked into the app
+      # binary, so it is signed with the IPA; models stay ship-empty.
+      - framework: Vendor/llama.xcframework
+        embed: false
+      - sdk: Metal.framework
+      - sdk: Accelerate.framework
+      - sdk: Foundation.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nz.charlie.scenedescriptus
         PRODUCT_NAME: SceneDescriptus
         INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.3.0"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.4.0"
+        CURRENT_PROJECT_VERSION: "6"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: App/BridgingHeader.h
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        OTHER_LDFLAGS: "$(inherited) -lc++"

@@ -6,7 +6,7 @@ struct ModelEntry: Identifiable, Codable, Sendable {
     var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
     var sizeMB: Int { Int((Double(totalBytes)/1_048_576).rounded()) }
 }
-let smolVLM2Entry: ModelEntry = ModelEntry(id:"smolvlm2-256m-gguf", name:"SmolVLM2 256M Video Instruct GGUF", minRAMGB:4, minIOS:16, runtime:"llama.cpp GGUF (runtime not yet bundled)", note:"Smallest. Model + vision projector (mmproj). Basic captions.", recommended:true, files: [
+let smolVLM2Entry: ModelEntry = ModelEntry(id:"smolvlm2-256m-gguf", name:"SmolVLM2 256M Video Instruct GGUF", minRAMGB:4, minIOS:16, runtime:"llama.cpp GGUF, runtime bundled in this app", note:"Smallest. Model + vision projector (mmproj). Runs in this app with the bundled llama.cpp runtime once downloaded.", recommended:true, files: [
         ModelFile(path:"LICENSE", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/LICENSE", bytes:11358),
         ModelFile(path:"NOTICE", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/NOTICE", bytes:278),
         ModelFile(path:"README.md", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/README.md", bytes:2870),
@@ -14,7 +14,7 @@ let smolVLM2Entry: ModelEntry = ModelEntry(id:"smolvlm2-256m-gguf", name:"SmolVL
         ModelFile(path:"haplo.json", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/haplo.json", bytes:1765),
         ModelFile(path:"mmproj-SmolVLM2-256M-Video-Instruct-Q8_0.gguf", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-256M-Video-Instruct-Q8_0.gguf", bytes:103771616),
     ])
-let fastVLMEntry: ModelEntry = ModelEntry(id:"fastvlm-05b-mlx-q4", name:"Apple FastVLM 0.5B MLX q4", minRAMGB:4, minIOS:17, runtime:"MLX + CoreML vision (runtime not yet bundled)", note:"Better captions. Includes CoreML vision tower.", recommended:false, files: [
+let fastVLMEntry: ModelEntry = ModelEntry(id:"fastvlm-05b-mlx-q4", name:"Apple FastVLM 0.5B MLX q4", minRAMGB:4, minIOS:17, runtime:"MLX + CoreML vision (MLX runtime not bundled; download only)", note:"Better captions. Includes CoreML vision tower.", recommended:false, files: [
         ModelFile(path:"LICENSE", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/LICENSE", bytes:2760),
         ModelFile(path:"LICENSE_MODEL", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/LICENSE_MODEL", bytes:5815),
         ModelFile(path:"README.md", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/README.md", bytes:4010),
@@ -35,7 +35,7 @@ let fastVLMEntry: ModelEntry = ModelEntry(id:"fastvlm-05b-mlx-q4", name:"Apple F
         ModelFile(path:"tokenizer_config.json", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/tokenizer_config.json", bytes:531),
         ModelFile(path:"vocab.json", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/vocab.json", bytes:3383407),
     ])
-let smolVLM500Entry: ModelEntry = ModelEntry(id:"smolvlm-500m", name:"SmolVLM 500M Instruct", minRAMGB:6, minIOS:18, runtime:"MLX/transformers safetensors (runtime not yet bundled)", note:"Larger, slower. Safetensors + tokenizer/configs, ONNX variants excluded.", recommended:false, files: [
+let smolVLM500Entry: ModelEntry = ModelEntry(id:"smolvlm-500m", name:"SmolVLM 500M Instruct", minRAMGB:6, minIOS:18, runtime:"MLX/transformers safetensors (MLX runtime not bundled; download only)", note:"Larger, slower. Safetensors + tokenizer/configs, ONNX variants excluded.", recommended:false, files: [
         ModelFile(path:"README.md", url:"https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/main/README.md", bytes:9918),
         ModelFile(path:"added_tokens.json", url:"https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/main/added_tokens.json", bytes:4739),
         ModelFile(path:"chat_template.json", url:"https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/main/chat_template.json", bytes:516),
@@ -56,4 +56,13 @@ func modelVerdict(_ e: ModelEntry, ramGB: Double, ios: Double, freeMB: Double) -
     if ramGB < e.minRAMGB { return "Not recommended: needs about \(e.minRAMGB) GB RAM, this device has \(String(format:"%.1f",ramGB)) GB." }
     if freeMB < Double(e.sizeMB) * 1.5 { return "Not enough free storage: needs about \(Int(Double(e.sizeMB)*1.5)) MB free including working space." }
     return e.recommended ? "Recommended for this device." : "Should fit this device."
+}
+
+/// The (model, mmproj) GGUF pair for an entry, if it has one. Only GGUF
+/// entries can run with the bundled llama.cpp runtime; MLX entries return nil.
+func ggufPair(_ e: ModelEntry) -> (model: ModelFile, mmproj: ModelFile)? {
+    let ggufs = e.files.filter { $0.path.hasSuffix(".gguf") }
+    guard let model = ggufs.first(where: { !$0.path.lowercased().contains("mmproj") }),
+          let mmproj = ggufs.first(where: { $0.path.lowercased().contains("mmproj") }) else { return nil }
+    return (model, mmproj)
 }

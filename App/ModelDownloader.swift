@@ -18,7 +18,7 @@ struct DeviceCheck {
 @MainActor final class ModelDownloader: ObservableObject {
     @Published var progress: [String: Double] = [:]
     @Published var downloaded: Set<String> = []
-    @Published var message = "No model downloaded. Ship-empty: Apple Vision fallback is active."
+    @Published var message = "No model downloaded. Ship-empty: download SmolVLM2 GGUF to describe frames with the bundled llama.cpp runtime, or Apple Vision fallback stays active."
     var announce: (String) -> Void = { _ in }
     private var jobs: [String: Task<Void, Never>] = [:]
     var modelsDir: URL { let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Models"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d }
@@ -34,7 +34,7 @@ struct DeviceCheck {
     func download(_ e: ModelEntry) {
         let check = DeviceCheck.current()
         let verdict = modelVerdict(e, ramGB: check.ramGB, ios: check.ios, freeMB: check.freeMB)
-        message = "\(check.summary) \(verdict) Downloading \(e.name): \(e.files.count) files, \(e.sizeMB) MB total. Note: \(e.runtime). Until that runtime is bundled, descriptions use Apple Vision fallback."
+        message = "\(check.summary) \(verdict) Downloading \(e.name): \(e.files.count) files, \(e.sizeMB) MB total. Note: \(e.runtime)."
         announce(message)
         jobs[e.id]?.cancel()
         jobs[e.id] = Task { await self.run(e) }
@@ -67,7 +67,7 @@ struct DeviceCheck {
                 if pct / 10 != lastSpoken / 10 { lastSpoken = pct; announce(message) }
             }
             progress[e.id] = 1; refresh()
-            message = "\(e.name) download complete and verified: \(e.files.count) files, \(e.sizeMB) MB. Runtime integration pending; Apple Vision fallback remains active until MLX or llama runtime ships."
+            message = "\(e.name) download complete and verified: \(e.files.count) files, \(e.sizeMB) MB. " + (e.id.contains("gguf") ? "Import a video and this model will describe its frames with the bundled llama.cpp runtime." : "This is an MLX model and the MLX runtime is not bundled, so it cannot describe frames yet; download the SmolVLM2 GGUF model for in-app description, or Apple Vision fallback stays active.")
             announce(message)
         } catch is CancellationError {
             message = "Paused \(e.name). Completed files are kept; resume skips them."

@@ -10,7 +10,7 @@ let runtimeCatalog: [RuntimeEntry] = [
 ]
 
 @MainActor final class RuntimeDownloader: ObservableObject {
-    @Published var message = "No runtime dependency archive downloaded. Models and tokenizer/CoreML data download in-app. Executable runtimes must be signed into the IPA on iOS."
+    @Published var message = "llama.cpp runtime is bundled in this IPA; no runtime download is needed for the GGUF model. Source archives below are optional, for inspection only."
     @Published var installed: Set<String> = []
     var announce: (String) -> Void = { _ in }
     private var jobs: [String: Task<Void, Never>] = [:]
@@ -18,9 +18,9 @@ let runtimeCatalog: [RuntimeEntry] = [
     func archiveURL(_ e: RuntimeEntry) -> URL { runtimesDir.appendingPathComponent(e.id + ".zip") }
     func refresh() { installed = Set(runtimeCatalog.filter { FileManager.default.fileExists(atPath: archiveURL($0).path) }.map(\.id)) }
     func bundledRuntimeReport() -> String {
-        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.bundlePath + "/Frameworks")) ?? []
-        let hits = frameworks.filter { $0.lowercased().contains("mlx") || $0.lowercased().contains("llama") }
-        return hits.isEmpty ? "Bundled runtime check: no MLX or llama framework is signed into this IPA yet. Apple Vision fallback active. Downloading source cannot bypass iOS code signing." : "Bundled runtime check: found \(hits.joined(separator: ", "))."
+        // llama.cpp + libmtmd are statically linked into the app binary at
+        // build time, so ask the runtime itself rather than listing Frameworks.
+        "Bundled runtime check: llama.cpp with libmtmd vision is bundled and signed into this IPA. \(LlamaDescriber.bundledRuntimeInfo) Downloaded GGUF model + mmproj can describe frames. MLX runtime is not bundled, so MLX models are download-only. Apple Vision fallback stays active when no GGUF model is downloaded."
     }
     func download(_ e: RuntimeEntry) {
         message = "Downloading \(e.name). \(e.note)"; announce(message)
