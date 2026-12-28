@@ -3,16 +3,51 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+env:
+  # Pinned llama.cpp commit (2026-12-27). Its build-xcframework.sh builds
+  # libmtmd into the Apple XCFramework (LLAMA_BUILD_MTMD=ON), which is what
+  # lets the downloaded SmolVLM2 GGUF + mmproj describe frames on-device.
+  LLAMA_COMMIT: 96585a55b40f7262bffabb0093e13ed3de24f4e7
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Host tests
         run: |
           set -euo pipefail
-          swiftc Shared/Models.swift Shared/ModelCatalog.swift Tests/main.swift -o /tmp/tests && /tmp/tests
+          swiftc Shared/*.swift Tests/main.swift -o /tmp/tests && /tmp/tests
+      - name: Restore cached llama XCFramework
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: Vendor/llama.xcframework
+          key: llama-xcframework-ios-device-${{ env.LLAMA_COMMIT }}
+      - name: Build llama.cpp XCFramework with libmtmd (iOS device)
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp llama-src
+          cd llama-src
+          git checkout "$LLAMA_COMMIT"
+          bash build-xcframework.sh ios-device
+          cd ..
+          mkdir -p Vendor
+          cp -R llama-src/build-apple/llama.xcframework Vendor/
+          rm -rf llama-src
+      - name: Verify XCFramework carries mtmd vision API
+        run: |
+          set -euo pipefail
+          FW=Vendor/llama.xcframework/ios-arm64/llama.framework
+          test -f "$FW/Headers/mtmd.h"
+          test -f "$FW/Headers/mtmd-helper.h"
+          test -f "$FW/Headers/llama.h"
+          nm -gU "$FW/llama" | grep -q "_mtmd_init_from_file"
+          nm -gU "$FW/llama" | grep -q "_mtmd_helper_eval_chunks"
+          nm -gU "$FW/llama" | grep -q "_llama_model_load_from_file"
+          echo "llama.xcframework OK: mtmd vision symbols present"
+          du -sh Vendor/llama.xcframework
       - name: Install XcodeGen and decode icon
         run: |
           set -euo pipefail
@@ -30,19 +65,26 @@ jobs:
           APP=build-dd/Build/Products/Release-iphoneos/SceneDescriptus.app
           test -x "$APP/SceneDescriptus"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" | grep -qx nz.charlie.scenedescriptus
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -qx 1.1.0
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          test "$VERSION" = "1.4.0"
+          # The runtime must be inside the app binary (statically linked),
+          # not merely downloaded later.
+          nm -gU "$APP/SceneDescriptus" | grep -q "_mtmd_init_from_file" || \
+            nm "$APP/SceneDescriptus" | grep -q "mtmd_init_from_file"
+          echo "Packaging Scene Descriptus $VERSION build $BUILD with bundled llama.cpp + libmtmd"
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
-          zip -qry SceneDescriptus-iOS-1.1.0-unsigned.ipa Payload
-          unzip -l SceneDescriptus-iOS-1.1.0-unsigned.ipa | grep -q "Payload/SceneDescriptus.app/SceneDescriptus"
-          ls -lh SceneDescriptus-iOS-1.1.0-unsigned.ipa
+          zip -qry "SceneDescriptus-iOS-$VERSION-build$BUILD-unsigned.ipa" Payload
+          unzip -l "SceneDescriptus-iOS-$VERSION-build$BUILD-unsigned.ipa" | grep -q "Payload/SceneDescriptus.app/SceneDescriptus"
+          ls -lh "SceneDescriptus-iOS-$VERSION-build$BUILD-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: SceneDescriptus-iOS-ipa
-          path: SceneDescriptus-iOS-1.1.0-unsigned.ipa
+          path: SceneDescriptus-iOS-*-unsigned.ipa
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: xcodebuild-log
+          name: xcodebuild-log-${{ github.run_number }}-${{ github.run_attempt }}
           path: xcodebuild.log
           if-no-files-found: warn
