@@ -46,3 +46,23 @@ assert(downloadOnlyModelCatalog.count == 2)
 assert(runnableModelCatalog[1].totalBytes > runnableModelCatalog[0].totalBytes)
 assert(modelCatalog[0].runtime.contains("bundled"))
 print("gguf runtime tests passed")
+
+// Audio description planning
+assert(spokenDescriptionText("Scene may show: dog, park") == "Dog, park.")
+assert(spokenDescriptionText("Text on screen: EXIT") == "On screen text: EXIT.")
+assert(spokenDescriptionText("No clear scene label or text recognised.") == "")
+let adCues = audioDescriptionCues([
+    Cue(start: 5, end: 10, text: "Scene may show: a dog", kind: "scene"),
+    Cue(start: 0, end: 5, text: "Scene may show: a dog", kind: "scene"),
+    Cue(start: 10, end: 15, text: "Speech transcript: hello", kind: "speech"),
+    Cue(start: 15, end: 20, text: "captions", kind: "youtube captions"),
+    Cue(start: 20, end: 25, text: "A cat sleeps", kind: "scene"),
+])
+assert(adCues.count == 2 && adCues[0].start == 0 && adCues[1].text == "A cat sleeps.")
+assert(mergedIntervals([(0, 2), (2.2, 4), (10, 12)]).count == 2)
+assert(mergedIntervals([(0, 2), (5, 6)]).count == 2)
+let sched = scheduledStarts(cueStarts: [0, 5, 10], durations: [7, 2, 2], videoDuration: 30)
+assert(sched[0] == 0 && abs(sched[1]! - 7.15) < 0.001 && sched[2] == 10)
+assert(scheduledStarts(cueStarts: [29], durations: [2], videoDuration: 30)[0] == 29)
+assert(scheduledStarts(cueStarts: [31], durations: [2], videoDuration: 30)[0] == nil)
+print("audio description tests passed")

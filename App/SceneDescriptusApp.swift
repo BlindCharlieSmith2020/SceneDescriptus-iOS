@@ -9,7 +9,7 @@ import PhotosUI
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.5.0 build 10. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.6.0 build 11. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -19,6 +19,10 @@ import PhotosUI
     @Published var useDownloadedModel = true
     @Published var preferLargerModel = true
     @Published var describedVideoURL: URL? = nil
+    @Published var adVoiceId: String = DescribedVideoExporter.availableVoices().first?.identifier ?? ""
+    @Published var adSpeedPercent: Double = 100
+    @Published var adDuckPercent: Double = 20
+    @Published var adBurnCaptions = false
     private(set) var importedVideoURL: URL? = nil
     private let llama = LlamaDescriber()
     var modelsDir: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Models") }
@@ -117,7 +121,7 @@ import PhotosUI
         busy = false
     }
 
-    func exportDescribedVideo() async {
+    func exportDescribedVideo(spoken: Bool = true) async {
         guard let source = importedVideoURL else {
             announce("No imported video yet. Import and describe a video first, then export the described copy."); return
         }
@@ -125,14 +129,29 @@ import PhotosUI
             announce("No descriptions yet. Describe the video first, then export the described copy."); return
         }
         busy = true
-        announce("Exporting described video with \(cues.count) descriptions burned into the picture as large captions. Original sound is kept. This can take a while for a long video.")
+        var options = DescribedVideoExporter.Options()
+        options.spokenDescription = spoken
+        options.burnCaptions = spoken ? adBurnCaptions : true
+        options.voiceIdentifier = adVoiceId.isEmpty ? nil : adVoiceId
+        options.rate = Float(0.5 * adSpeedPercent / 100)
+        options.duckVolume = Float(adDuckPercent / 100)
+        let count = spoken ? audioDescriptionCues(cues).count : cues.count
+        announce(spoken
+            ? "Exporting audio-described video with \(count) spoken descriptions mixed into the sound, like a professionally described video. Original sound ducks under the describer. This can take a while for a long video."
+            : "Exporting described video with \(count) descriptions burned into the picture as large captions. Original sound is kept. This can take a while for a long video.")
         do {
-            let output = try await DescribedVideoExporter.export(source: source, cues: cues) { fraction in
-                Task { @MainActor in self.announce("Exporting described video, \(Int(fraction * 100)) percent.") }
+            let result = try await DescribedVideoExporter.export(source: source, cues: cues, options: options,
+                stage: { message in Task { @MainActor in self.announce(message) } },
+                progress: { fraction in Task { @MainActor in self.announce("Exporting described video, \(Int(fraction * 100)) percent.") } })
+            describedVideoURL = result.url
+            let sizeMB = ((try? FileManager.default.attributesOfItem(atPath: result.url.path)[.size] as? NSNumber)??.doubleValue ?? 0) / 1_000_000
+            var detail = ""
+            if spoken {
+                detail = " \(result.spokenCount) descriptions spoken."
+                if result.shiftedCount > 0 { detail += " \(result.shiftedCount) started a little late so descriptions never talk over each other." }
+                if result.skippedCount > 0 { detail += " \(result.skippedCount) did not fit before the video ended." }
             }
-            describedVideoURL = output
-            let sizeMB = ((try? FileManager.default.attributesOfItem(atPath: output.path)[.size] as? NSNumber)??.doubleValue ?? 0) / 1_000_000
-            announce("Described video exported: \(output.lastPathComponent), \(String(format: "%.1f", sizeMB)) megabytes, in Files, On My iPhone, Scene Descriptus, DescribedVideos. Use Share described video to send it.")
+            announce("Described video exported: \(result.url.lastPathComponent), \(String(format: "%.1f", sizeMB)) megabytes, in Files, On My iPhone, Scene Descriptus, DescribedVideos.\(detail) Use Share described video to send it.")
             speak("Described video exported.")
         } catch {
             announce("Described video export failed: \(error.localizedDescription) Descriptions and SRT export still work.")
@@ -250,8 +269,17 @@ struct ContentView: View {
                     }
                 }
                 Section("Export") {
-                    Button("Export described video, descriptions burned into picture") { Task { await m.exportDescribedVideo() } }
-                    Text("Makes an MP4 copy with each description as large captions at the bottom of the picture, timed to the scene, original sound kept. Saved in Files, On My iPhone, Scene Descriptus, DescribedVideos.")
+                    Button("Export audio-described video, spoken descriptions") { Task { await m.exportDescribedVideo(spoken: true) } }
+                    Text("Makes an MP4 copy like a professionally described video: a describer voice speaks each scene description at its moment, and the original sound ducks underneath while they speak. Saved in Files, On My iPhone, Scene Descriptus, DescribedVideos.")
+                    Picker("Description voice", selection: $m.adVoiceId) {
+                        ForEach(DescribedVideoExporter.availableVoices(), id: \.identifier) { voice in
+                            Text("\(voice.name), \(voice.language)").tag(voice.identifier)
+                        }
+                    }
+                    Stepper("Description voice speed \(Int(m.adSpeedPercent)) percent", value: $m.adSpeedPercent, in: 70...130, step: 10)
+                    Stepper("Original sound under describer \(Int(m.adDuckPercent)) percent", value: $m.adDuckPercent, in: 0...60, step: 10)
+                    Toggle("Also burn captions into picture", isOn: $m.adBurnCaptions)
+                    Button("Export described video, descriptions burned into picture only") { Task { await m.exportDescribedVideo(spoken: false) } }
                     if let described = m.describedVideoURL {
                         ShareLink(item: described) { Text("Share described video, \(described.lastPathComponent)") }
                     }
@@ -307,8 +335,8 @@ struct ContentView: View {
                     }
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.5.0 build 10. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
-                    Text("Honest limits: SmolVLM2 256M is small and simple; 2.2B is better but slower and needs about 1.7 GB download. Apple FastVLM MLX cannot run until an MLX runtime is bundled in a future signed build. Described-video export burns captions into a new MP4; long videos take a while to export. Not yet verified on device until Charlie tests it.")
+                    Text("Version 1.6.0 build 11. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Honest limits: SmolVLM2 256M is small and simple; 2.2B is better but slower and needs about 1.7 GB download. Apple FastVLM MLX cannot run until an MLX runtime is bundled in a future signed build. Audio-described export speaks scene descriptions with an on-device voice and ducks the original sound; descriptions are only as good as the scene descriptions, long descriptions may start a little late so they never overlap, and long videos take a while to export. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")
             .fileImporter(isPresented: $importing, allowedContentTypes: Self.videoTypes) { r in

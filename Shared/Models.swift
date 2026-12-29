@@ -5,3 +5,53 @@ func srtTime(_ s: Double) -> String { let ms=Int((s.truncatingRemainder(dividing
 func makeSRT(_ cues:[Cue])->String{ cues.enumerated().map{"\($0.offset+1)\n\(srtTime($0.element.start)) --> \(srtTime($0.element.end))\n\($0.element.text)\n"}.joined(separator:"\n") }
 func makeVTT(_ cues:[Cue])->String{ "WEBVTT\n\n"+cues.map{"\(srtTime($0.start).replacingOccurrences(of:",",with:".")) --> \(srtTime($0.end).replacingOccurrences(of:",",with:"."))\n\($0.text)\n"}.joined(separator:"\n") }
 func makeTXT(_ cues:[Cue])->String{ cues.map{"[\(fmtTime($0.start))] \($0.text)"}.joined(separator:"\n") }
+
+// MARK: - Audio description planning (pure, host-tested)
+
+/// Text as a professional describer would speak it: no app labels.
+func spokenDescriptionText(_ raw: String) -> String {
+    var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    for prefix in ["Scene may show: ", "Scene may show:", "No clear scene label or text recognised."] {
+        if t.hasPrefix(prefix) { t = String(t.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces) }
+    }
+    t = t.replacingOccurrences(of: "Text on screen: ", with: "On screen text: ")
+    if let first = t.first, first.isLowercase { t = first.uppercased() + String(t.dropFirst()) }
+    if !t.isEmpty && !".!?".contains(t.last!) { t += "." }
+    return t
+}
+
+/// Scene cues only, cleaned and de-duplicated, in time order. Speech
+/// transcripts and YouTube captions are not description and are excluded.
+func audioDescriptionCues(_ cues: [Cue]) -> [Cue] {
+    var out: [Cue] = []
+    for cue in cues.sorted(by: { $0.start < $1.start }) where cue.kind == "scene" {
+        let text = spokenDescriptionText(cue.text)
+        if text.isEmpty || text == out.last?.text { continue }
+        out.append(Cue(start: cue.start, end: cue.end, text: text, kind: cue.kind))
+    }
+    return out
+}
+
+/// Merge overlapping/adjacent ducking intervals so volume ramps never fight.
+func mergedIntervals(_ intervals: [(start: Double, end: Double)], gap: Double = 0.3) -> [(start: Double, end: Double)] {
+    let sorted = intervals.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
+    var out: [(start: Double, end: Double)] = []
+    for iv in sorted {
+        if var last = out.last, iv.start <= last.end + gap {
+            last.end = max(last.end, iv.end); out[out.count - 1] = last
+        } else { out.append(iv) }
+    }
+    return out
+}
+
+/// Where each rendered description actually sits: at its cue time, pushed
+/// later only so descriptions never talk over each other.
+func scheduledStarts(cueStarts: [Double], durations: [Double], videoDuration: Double) -> [Double?] {
+    var nextFree = 0.0
+    return zip(cueStarts, durations).map { start, dur in
+        let at = max(start, nextFree)
+        guard at < videoDuration else { return nil }
+        nextFree = at + dur + 0.15
+        return at
+    }
+}
