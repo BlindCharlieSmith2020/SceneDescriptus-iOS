@@ -9,7 +9,7 @@ import PhotosUI
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.6.0 build 11. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.6.1 build 12. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -335,7 +335,7 @@ struct ContentView: View {
                     }
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.6.0 build 11. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Version 1.6.1 build 12. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
                     Text("Honest limits: SmolVLM2 256M is small and simple; 2.2B is better but slower and needs about 1.7 GB download. Apple FastVLM MLX cannot run until an MLX runtime is bundled in a future signed build. Audio-described export speaks scene descriptions with an on-device voice and ducks the original sound; descriptions are only as good as the scene descriptions, long descriptions may start a little late so they never overlap, and long videos take a while to export. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")

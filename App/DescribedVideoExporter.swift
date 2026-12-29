@@ -18,7 +18,7 @@ enum DescribedVideoExporter {
         var duckVolume: Float = 0.2
     }
 
-    struct Result {
+    struct ExportResult {
         var url: URL
         var spokenCount: Int
         var shiftedCount: Int
@@ -56,7 +56,7 @@ enum DescribedVideoExporter {
 
     static func export(source: URL, cues: [Cue], options: Options = Options(),
                        stage: @escaping (String) -> Void,
-                       progress: @escaping (Double) -> Void) async throws -> Result {
+                       progress: @escaping (Double) -> Void) async throws -> ExportResult {
         let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration)
         let durationSeconds = duration.seconds
@@ -263,7 +263,7 @@ enum DescribedVideoExporter {
                                            ?? "export ended with status \(session.status.rawValue)")
         }
         progress(1)
-        return Result(url: output, spokenCount: spoken,
+        return ExportResult(url: output, spokenCount: spoken,
                       shiftedCount: shifted, skippedCount: skipped)
     }
 
@@ -281,7 +281,7 @@ enum DescribedVideoExporter {
             var frames: AVAudioFramePosition = 0
             var sampleRate = 22050.0
             var finished = false
-            func finish(_ result: Result<Double, Error>) {
+            func finish(_ result: Swift.Result<Double, Error>) {
                 if finished { return }
                 finished = true
                 done.resume(with: result)
