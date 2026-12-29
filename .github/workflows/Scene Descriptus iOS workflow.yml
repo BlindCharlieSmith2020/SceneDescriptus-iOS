@@ -86,7 +86,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" | grep -qx nz.charlie.scenedescriptus
           VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
           BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
-          test "$VERSION" = "1.4.0"
+          test "$VERSION" = "1.4.1"
           # llama.framework is a dynamic library: it must be embedded in
           # the app (project.yml embed: true) or dyld kills the app at
           # launch. Check the embedded copy, not app-binary symbols.
