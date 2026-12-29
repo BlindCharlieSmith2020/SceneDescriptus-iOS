@@ -9,7 +9,7 @@ import PhotosUI
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.4.2 build 8. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.4.3 build 9. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -260,11 +260,11 @@ struct ContentView: View {
                     Text("Ship-empty: no model is bundled. Download SmolVLM2 256M GGUF (model + mmproj) and it will describe imported video frames on-device with the bundled llama.cpp runtime. FastVLM and SmolVLM 500M are MLX/safetensors and cannot run yet. Apple Vision fallback stays active when no GGUF model is downloaded.")
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.4.2 build 8. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Version 1.4.3 build 9. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
                     Text("Honest limit: SmolVLM2 256M is a small model; descriptions will be simpler than Ollama vision on laptop, and frame description may be slow. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")
-            .fileImporter(isPresented: $importing, allowedContentTypes: Self.videoTypes, asCopy: true) { r in
+            .fileImporter(isPresented: $importing, allowedContentTypes: Self.videoTypes) { r in
                 switch r {
                 case .success(let url): Task { await m.describe(url: url) }
                 case .failure(let e): m.announce("Import failed: \(e.localizedDescription) Try Import video from Photos instead.")
