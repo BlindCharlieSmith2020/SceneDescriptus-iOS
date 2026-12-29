@@ -3,12 +3,13 @@ import AVFoundation
 import Vision
 import Speech
 import UniformTypeIdentifiers
+import PhotosUI
 
 @main struct SceneDescriptusApp: App { var body: some Scene { WindowGroup { ContentView() } } }
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.4.0 build 6. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.4.1 build 7. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -22,9 +23,38 @@ import UniformTypeIdentifiers
     private let synth = AVSpeechSynthesizer()
     func announce(_ s: String) { status = s; UIAccessibility.post(notification: .announcement, argument: s) }
     func speak(_ s: String) { if speakResults { synth.stopSpeaking(at: .immediate); synth.speak(AVSpeechUtterance(string: s)) } }
-    func describe(url: URL) async {
-        busy = true; cues = []; fileName = url.lastPathComponent
-        let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+    // LiveContainer: a security-scoped URL from Files often cannot be read
+    // by AVFoundation inside the guest container. Always copy the picked
+    // file into our own container first, then describe the copy.
+    static func copyIntoContainer(_ picked: URL) throws -> URL {
+        let access = picked.startAccessingSecurityScopedResource()
+        defer { if access { picked.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        let dir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportedVideos")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var dest = dir.appendingPathComponent(picked.lastPathComponent.isEmpty ? "video.mp4" : picked.lastPathComponent)
+        if fm.fileExists(atPath: dest.path) { try? fm.removeItem(at: dest) }
+        do { try fm.copyItem(at: picked, to: dest) }
+        catch {
+            // Fallback: stream-copy via FileHandle (some providers refuse copyItem)
+            guard let src = try? FileHandle(forReadingFrom: picked) else { throw error }
+            fm.createFile(atPath: dest.path, contents: nil)
+            let dst = try FileHandle(forWritingTo: dest)
+            while true { let chunk = try src.read(upToCount: 1_048_576) ?? Data(); if chunk.isEmpty { break }; try dst.write(contentsOf: chunk) }
+            try dst.close(); try src.close()
+        }
+        let size = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)??.int64Value ?? 0
+        guard size > 0 else { throw NSError(domain: "SceneDescriptus", code: 1, userInfo: [NSLocalizedDescriptionKey: "copied file is empty"]) }
+        return dest
+    }
+    func describe(url picked: URL) async {
+        busy = true; cues = []; fileName = picked.lastPathComponent
+        announce("Importing \(fileName). Copying it into Scene Descriptus so LiveContainer can read it.")
+        let url: URL
+        do { url = try Self.copyIntoContainer(picked) }
+        catch { announce("Import failed for \(fileName): \(error.localizedDescription) Try Import video from Photos, or copy the file into Files, On My iPhone, Scene Descriptus, then import again."); busy = false; return }
+        let sizeMB = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)??.doubleValue ?? 0) / 1_000_000
+        announce("Imported \(fileName), \(String(format: "%.1f", sizeMB)) megabytes. Opening it now.")
         var modelEntry: ModelEntry? = nil
         if useDownloadedModel, let entry = LlamaDescriber.downloadedGGUFEntry(modelsDir: modelsDir) {
             announce("Loading downloaded vision model \(entry.name) with bundled llama.cpp runtime. This can take a while first time.")
@@ -40,7 +70,7 @@ import UniformTypeIdentifiers
         let asset = AVURLAsset(url: url)
         do {
             let dur = try await asset.load(.duration).seconds
-            guard dur.isFinite, dur > 0 else { announce("Error: could not read video duration."); busy=false; return }
+            guard dur.isFinite, dur > 0 else { announce("Error: imported \(fileName) but could not read its duration. It may use a codec iOS cannot decode; MP4 H.264 and MOV work best."); busy=false; return }
             let gen = AVAssetImageGenerator(asset: asset); gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: 640, height: 640)
             var t = 0.0; var lastText = ""
@@ -155,6 +185,8 @@ struct ContentView: View {
     @StateObject var dl = ModelDownloader()
     @StateObject var rt = RuntimeDownloader()
     @State var importing = false
+    @State var photoItem: PhotosPickerItem? = nil
+    @State var pickingPhoto = false
     @State var youtubeLink = ""
     @State var exportText = ""
     @State var exporting = false
@@ -171,6 +203,8 @@ struct ContentView: View {
                 Section("Video") {
                     Text(m.fileName)
                     Button("Import video from Files") { importing = true }
+                    Button("Import video from Photos") { pickingPhoto = true }
+                    Text("MP4 and MOV work best. The file is copied into Scene Descriptus first, so it opens inside LiveContainer too.")
                     if m.busy { ProgressView("Describing") }
                 }
                 Section("Settings") {
@@ -226,19 +260,57 @@ struct ContentView: View {
                     Text("Ship-empty: no model is bundled. Download SmolVLM2 256M GGUF (model + mmproj) and it will describe imported video frames on-device with the bundled llama.cpp runtime. FastVLM and SmolVLM 500M are MLX/safetensors and cannot run yet. Apple Vision fallback stays active when no GGUF model is downloaded.")
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.4.0 build 6. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Version 1.4.1 build 7. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
                     Text("Honest limit: SmolVLM2 256M is a small model; descriptions will be simpler than Ollama vision on laptop, and frame description may be slow. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]) { r in
-                if case .success(let url) = r { Task { await m.describe(url: url) } }
-                else { m.announce("Import cancelled or failed.") }
+            .fileImporter(isPresented: $importing, allowedContentTypes: Self.videoTypes, asCopy: true) { r in
+                switch r {
+                case .success(let url): Task { await m.describe(url: url) }
+                case .failure(let e): m.announce("Import failed: \(e.localizedDescription) Try Import video from Photos instead.")
+                }
+            }
+            .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .videos)
+            .onChange(of: photoItem) { _, item in
+                guard let item else { return }
+                m.announce("Importing video from Photos. Copying it into Scene Descriptus.")
+                Task {
+                    do {
+                        guard let movie = try await item.loadTransferable(type: MovieFile.self) else { m.announce("Import from Photos failed: no video file was returned."); return }
+                        await m.describe(url: movie.url)
+                    } catch { m.announce("Import from Photos failed: \(error.localizedDescription)") }
+                }
             }
             .sheet(isPresented: $exporting) {
                 NavigationStack { ScrollView { Text(exportText).textSelection(.enabled).padding() }
                     .navigationTitle("Export")
                     .toolbar { ShareLink(item: exportText) { Text("Share") } } }
             }
+        }
+    }
+}
+
+extension ContentView {
+    // Broad on purpose: inside LiveContainer some MP4/MOV files report a
+    // generic type and were greyed out / unselectable with only .movie.
+    // .data makes every file selectable; describe() validates by reading it.
+    static var videoTypes: [UTType] {
+        var types: [UTType] = [.movie, .video, .mpeg4Movie, .quickTimeMovie, .audiovisualContent, .data]
+        for ext in ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mpg", "mpeg", "3gp"] {
+            if let t = UTType(filenameExtension: ext) { types.append(t) }
+        }
+        return types
+    }
+}
+
+struct MovieFile: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in SentTransferredFile(movie.url) } importing: { received in
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(received.file.lastPathComponent)
+            if FileManager.default.fileExists(atPath: dest.path) { try? FileManager.default.removeItem(at: dest) }
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return MovieFile(url: dest)
         }
     }
 }

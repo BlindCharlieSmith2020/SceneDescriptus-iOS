@@ -12,4 +12,12 @@
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>NSSpeechRecognitionUsageDescription</key><string>Scene Descriptus transcribes video speech on your device. Nothing is uploaded.</string>
 <key>UILaunchStoryboardName</key><string></string>
+<key>UIFileSharingEnabled</key><true/>
+<key>LSSupportsOpeningDocumentsInPlace</key><false/>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>Video</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array><string>public.movie</string><string>public.video</string><string>public.mpeg-4</string><string>com.apple.quicktime-movie</string><string>public.audiovisual-content</string></array>
+</dict></array>
 </dict></plist>
