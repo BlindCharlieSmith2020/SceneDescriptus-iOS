@@ -9,7 +9,7 @@ import PhotosUI
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.4.3 build 9. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.5.0 build 10. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -17,6 +17,9 @@ import PhotosUI
     @Published var useClassify = true
     @Published var useSpeech = true
     @Published var useDownloadedModel = true
+    @Published var preferLargerModel = true
+    @Published var describedVideoURL: URL? = nil
+    private(set) var importedVideoURL: URL? = nil
     private let llama = LlamaDescriber()
     var modelsDir: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Models") }
     @Published var fileName = "No video imported"
@@ -53,10 +56,11 @@ import PhotosUI
         let url: URL
         do { url = try Self.copyIntoContainer(picked) }
         catch { announce("Import failed for \(fileName): \(error.localizedDescription) Try Import video from Photos, or copy the file into Files, On My iPhone, Scene Descriptus, then import again."); busy = false; return }
+        importedVideoURL = url; describedVideoURL = nil
         let sizeMB = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)??.doubleValue ?? 0) / 1_000_000
         announce("Imported \(fileName), \(String(format: "%.1f", sizeMB)) megabytes. Opening it now.")
         var modelEntry: ModelEntry? = nil
-        if useDownloadedModel, let entry = LlamaDescriber.downloadedGGUFEntry(modelsDir: modelsDir) {
+        if useDownloadedModel, let entry = LlamaDescriber.downloadedGGUFEntry(modelsDir: modelsDir, preferLarger: preferLargerModel) {
             announce("Loading downloaded vision model \(entry.name) with bundled llama.cpp runtime. This can take a while first time.")
             let dir = modelsDir
             let loaded = await Task.detached(priority: .userInitiated) { [llama] in
@@ -110,6 +114,29 @@ import PhotosUI
             announce("Done. \(cues.count) timeline entries for \(fileName), duration \(fmtTime(dur)).")
             speak("Done. \(cues.count) descriptions. First: \(cues.first?.text ?? "none")")
         } catch { announce("Error describing video: \(error.localizedDescription)") }
+        busy = false
+    }
+
+    func exportDescribedVideo() async {
+        guard let source = importedVideoURL else {
+            announce("No imported video yet. Import and describe a video first, then export the described copy."); return
+        }
+        guard !cues.isEmpty else {
+            announce("No descriptions yet. Describe the video first, then export the described copy."); return
+        }
+        busy = true
+        announce("Exporting described video with \(cues.count) descriptions burned into the picture as large captions. Original sound is kept. This can take a while for a long video.")
+        do {
+            let output = try await DescribedVideoExporter.export(source: source, cues: cues) { fraction in
+                Task { @MainActor in self.announce("Exporting described video, \(Int(fraction * 100)) percent.") }
+            }
+            describedVideoURL = output
+            let sizeMB = ((try? FileManager.default.attributesOfItem(atPath: output.path)[.size] as? NSNumber)??.doubleValue ?? 0) / 1_000_000
+            announce("Described video exported: \(output.lastPathComponent), \(String(format: "%.1f", sizeMB)) megabytes, in Files, On My iPhone, Scene Descriptus, DescribedVideos. Use Share described video to send it.")
+            speak("Described video exported.")
+        } catch {
+            announce("Described video export failed: \(error.localizedDescription) Descriptions and SRT export still work.")
+        }
         busy = false
     }
 
@@ -214,6 +241,7 @@ struct ContentView: View {
                     Toggle("Classify scene", isOn: $m.useClassify)
                     Toggle("Transcribe speech on device", isOn: $m.useSpeech)
                     Toggle("Use downloaded vision model when available", isOn: $m.useDownloadedModel)
+                    Toggle("Prefer larger downloaded model", isOn: $m.preferLargerModel)
                 }
                 Section("Timeline, \(m.cues.count) entries") {
                     ForEach(m.cues) { c in
@@ -222,6 +250,11 @@ struct ContentView: View {
                     }
                 }
                 Section("Export") {
+                    Button("Export described video, descriptions burned into picture") { Task { await m.exportDescribedVideo() } }
+                    Text("Makes an MP4 copy with each description as large captions at the bottom of the picture, timed to the scene, original sound kept. Saved in Files, On My iPhone, Scene Descriptus, DescribedVideos.")
+                    if let described = m.describedVideoURL {
+                        ShareLink(item: described) { Text("Share described video, \(described.lastPathComponent)") }
+                    }
                     Button("Export SRT") { exportText = makeSRT(m.cues); exporting = true }
                     Button("Export WebVTT") { exportText = makeVTT(m.cues); exporting = true }
                     Button("Export plain text") { exportText = makeTXT(m.cues); exporting = true }
@@ -241,10 +274,10 @@ struct ContentView: View {
                     }
                     Text("llama.cpp with libmtmd vision is bundled and signed into this IPA, so the downloaded SmolVLM2 GGUF model can describe frames. MLX is not bundled: MLX models below are download-only for now. Source archive buttons are optional inspection only; nothing downloaded is executed.")
                 }
-                Section("Download a model, optional") {
+                Section("Download a model that runs in this app, optional") {
                     Text(DeviceCheck.current().summary)
                     Text(dl.message)
-                    ForEach(modelCatalog) { e in
+                    ForEach(runnableModelCatalog) { e in
                         VStack(alignment:.leading) {
                             Text("\(e.name), about \(e.sizeMB) MB")
                             Text(modelVerdict(e, ramGB: DeviceCheck.current().ramGB, ios: DeviceCheck.current().ios, freeMB: DeviceCheck.current().freeMB))
@@ -257,11 +290,25 @@ struct ContentView: View {
                             }
                         }
                     }
-                    Text("Ship-empty: no model is bundled. Download SmolVLM2 256M GGUF (model + mmproj) and it will describe imported video frames on-device with the bundled llama.cpp runtime. FastVLM and SmolVLM 500M are MLX/safetensors and cannot run yet. Apple Vision fallback stays active when no GGUF model is downloaded.")
+                    Text("Ship-empty: no model is bundled. SmolVLM2 256M GGUF (224 MB) is the quick one. SmolVLM2 2.2B GGUF (about 1.7 GB) is the larger model with better descriptions and slower frames; with Prefer larger downloaded model on, it is used automatically once downloaded. Apple Vision fallback stays active when no GGUF model is downloaded.")
+                }
+                Section("Download-only models, cannot run yet") {
+                    Text("Apple FastVLM 0.5B MLX and SmolVLM 500M need the MLX runtime bundled and signed into the IPA at build time; iOS cannot install or run downloaded unsigned executable code, and that MLX build is not done yet. Downloading these (824 MB and 973 MB) will not describe frames. The larger model that does run is SmolVLM2 2.2B GGUF above.")
+                    ForEach(downloadOnlyModelCatalog) { e in
+                        VStack(alignment:.leading) {
+                            Text("\(e.name), about \(e.sizeMB) MB, download only, cannot run yet")
+                            Text(e.note + " Runtime: " + e.runtime)
+                            HStack {
+                                Button("Download anyway, cannot run yet, \(e.name)") { dl.announce = m.announce; dl.download(e) }
+                                Button("Pause") { dl.pause(e) }
+                                Button("Delete") { dl.delete(e) }
+                            }
+                        }
+                    }
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.4.3 build 9. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
-                    Text("Honest limit: SmolVLM2 256M is a small model; descriptions will be simpler than Ollama vision on laptop, and frame description may be slow. Not yet verified on device until Charlie tests it.")
+                    Text("Version 1.5.0 build 10. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Honest limits: SmolVLM2 256M is small and simple; 2.2B is better but slower and needs about 1.7 GB download. Apple FastVLM MLX cannot run until an MLX runtime is bundled in a future signed build. Described-video export burns captions into a new MP4; long videos take a while to export. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")
             .fileImporter(isPresented: $importing, allowedContentTypes: Self.videoTypes) { r in

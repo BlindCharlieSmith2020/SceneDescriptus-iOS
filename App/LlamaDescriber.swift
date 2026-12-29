@@ -25,9 +25,11 @@ final class LlamaDescriber {
         return (modelURL, mmprojURL)
     }
 
-    /// First catalogue entry whose GGUF pair is fully downloaded, if any.
-    static func downloadedGGUFEntry(modelsDir: URL) -> ModelEntry? {
-        modelCatalog.first { ggufPaths(for: $0, in: modelsDir) != nil }
+    /// Downloaded GGUF entry to use: largest when preferLarger, else smallest.
+    static func downloadedGGUFEntry(modelsDir: URL, preferLarger: Bool = true) -> ModelEntry? {
+        let downloaded = runnableModelCatalog.filter { ggufPaths(for: $0, in: modelsDir) != nil }
+        return preferLarger ? downloaded.max { $0.totalBytes < $1.totalBytes }
+                            : downloaded.min { $0.totalBytes < $1.totalBytes }
     }
 
     func load(entry: ModelEntry, modelsDir: URL) -> Bool {

@@ -14,6 +14,12 @@ let smolVLM2Entry: ModelEntry = ModelEntry(id:"smolvlm2-256m-gguf", name:"SmolVL
         ModelFile(path:"haplo.json", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/haplo.json", bytes:1765),
         ModelFile(path:"mmproj-SmolVLM2-256M-Video-Instruct-Q8_0.gguf", url:"https://huggingface.co/jc-builds/SmolVLM2-256M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-256M-Video-Instruct-Q8_0.gguf", bytes:103771616),
     ])
+
+let smolVLM22Entry: ModelEntry = ModelEntry(id:"smolvlm2-22b-gguf", name:"SmolVLM2 2.2B Instruct GGUF, larger model", minRAMGB:8, minIOS:17, runtime:"llama.cpp GGUF, runtime bundled in this app", note:"Larger, better descriptions, slower. Model Q4_K_M + vision projector mmproj Q8_0, about 1.7 GB download. Runs in this app with the bundled llama.cpp runtime once downloaded. This is the larger runnable model; Apple FastVLM MLX below still cannot run yet.", recommended:false, files: [
+        ModelFile(path:"README.md", url:"https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/README.md", bytes:271),
+        ModelFile(path:"SmolVLM2-2.2B-Instruct-Q4_K_M.gguf", url:"https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/SmolVLM2-2.2B-Instruct-Q4_K_M.gguf", bytes:1112602656),
+        ModelFile(path:"mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf", url:"https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf", bytes:592523200),
+    ])
 let fastVLMEntry: ModelEntry = ModelEntry(id:"fastvlm-05b-mlx-q4", name:"Apple FastVLM 0.5B MLX q4", minRAMGB:4, minIOS:17, runtime:"MLX + CoreML vision (MLX runtime not bundled; download only)", note:"Better captions. Includes CoreML vision tower.", recommended:false, files: [
         ModelFile(path:"LICENSE", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/LICENSE", bytes:2760),
         ModelFile(path:"LICENSE_MODEL", url:"https://huggingface.co/dbaek111/fastvlm-0.5b-mlx-q4/resolve/main/LICENSE_MODEL", bytes:5815),
@@ -50,7 +56,12 @@ let smolVLM500Entry: ModelEntry = ModelEntry(id:"smolvlm-500m", name:"SmolVLM 50
         ModelFile(path:"tokenizer_config.json", url:"https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/main/tokenizer_config.json", bytes:28336),
         ModelFile(path:"vocab.json", url:"https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/main/vocab.json", bytes:800662),
     ])
-let modelCatalog: [ModelEntry] = [smolVLM2Entry, fastVLMEntry, smolVLM500Entry]
+let modelCatalog: [ModelEntry] = [smolVLM2Entry, smolVLM22Entry, fastVLMEntry, smolVLM500Entry]
+/// Entries the bundled llama.cpp runtime can actually run (GGUF pair).
+let runnableModelCatalog: [ModelEntry] = modelCatalog.filter { ggufPair($0) != nil }
+/// Entries with no bundled runtime yet. Downloading these cannot describe
+/// frames; they are kept separate so they never look like equal options.
+let downloadOnlyModelCatalog: [ModelEntry] = modelCatalog.filter { ggufPair($0) == nil }
 func modelVerdict(_ e: ModelEntry, ramGB: Double, ios: Double, freeMB: Double) -> String {
     if ios < e.minIOS { return "Not recommended: needs iOS \(e.minIOS), this device has \(ios)." }
     if ramGB < e.minRAMGB { return "Not recommended: needs about \(e.minRAMGB) GB RAM, this device has \(String(format:"%.1f",ramGB)) GB." }
