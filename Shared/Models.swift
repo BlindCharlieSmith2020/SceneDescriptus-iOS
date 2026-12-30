@@ -55,3 +55,47 @@ func scheduledStarts(cueStarts: [Double], durations: [Double], videoDuration: Do
         return at
     }
 }
+
+/// Split a description into short speakable chunks. AVSpeechSynthesizer
+/// file rendering can stall on long utterances or an undownloaded voice;
+/// short chunks render reliably and let progress be reported per chunk.
+func speechChunks(_ text: String, maxChars: Int = 160) -> [String] {
+    let limit = max(40, maxChars)
+    var sentences: [String] = []
+    var current = ""
+    for ch in text {
+        current.append(ch)
+        if ".!?".contains(ch) {
+            sentences.append(current.trimmingCharacters(in: .whitespaces))
+            current = ""
+        }
+    }
+    let tail = current.trimmingCharacters(in: .whitespaces)
+    if !tail.isEmpty { sentences.append(tail) }
+    var chunks: [String] = []
+    for sentence in sentences where !sentence.isEmpty {
+        if sentence.count <= limit {
+            if let last = chunks.last, last.count + 1 + sentence.count <= limit {
+                chunks[chunks.count - 1] = last + " " + sentence
+            } else { chunks.append(sentence) }
+        } else {
+            var rest = sentence
+            while rest.count > limit {
+                let cut = rest.index(rest.startIndex, offsetBy: limit)
+                let head = String(rest[..<cut])
+                let split = head.lastIndex(of: " ") ?? cut
+                chunks.append(String(rest[..<split]).trimmingCharacters(in: .whitespaces))
+                rest = String(rest[split...]).trimmingCharacters(in: .whitespaces)
+            }
+            if !rest.isEmpty { chunks.append(rest) }
+        }
+    }
+    return chunks.filter { !$0.isEmpty }
+}
+
+/// Generous, length-based ceiling for rendering one chunk. The real
+/// guard is stall detection (no audio buffers); this only stops a
+/// genuinely stuck render from hanging the export forever.
+func speechRenderTimeoutSeconds(chars: Int) -> Double {
+    min(300, max(45, Double(chars) * 1.5))
+}

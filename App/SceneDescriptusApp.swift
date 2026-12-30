@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import AVFoundation
 import Vision
 import Speech
@@ -9,7 +10,7 @@ import PhotosUI
 
 @MainActor final class Model: ObservableObject {
     @Published var cues: [Cue] = []
-    @Published var status = "Scene Descriptus iOS 1.6.1 build 12. Import a video to describe it. On-device only, nothing uploaded."
+    @Published var status = "Scene Descriptus iOS 1.7.0 build 13. Import a video to describe it. On-device only, nothing uploaded."
     @Published var busy = false
     @Published var interval: Double = 5
     @Published var speakResults = true
@@ -230,6 +231,7 @@ struct ContentView: View {
     @StateObject var m = Model()
     @StateObject var dl = ModelDownloader()
     @StateObject var rt = RuntimeDownloader()
+    @StateObject var describedPlayer = DescribedPlayer()
     @State var importing = false
     @State var photoItem: PhotosPickerItem? = nil
     @State var pickingPhoto = false
@@ -267,6 +269,35 @@ struct ContentView: View {
                         Button("\(fmtTime(c.start)), \(c.kind): \(c.text)") { m.speak(c.text) }
                             .accessibilityHint("Double tap to hear this description spoken")
                     }
+                }
+                Section("Play with descriptions") {
+                    Button("Play video with descriptions") {
+                        if let url = m.importedVideoURL {
+                            describedPlayer.start(url: url, cues: m.cues,
+                                voiceIdentifier: m.adVoiceId.isEmpty ? nil : m.adVoiceId,
+                                rate: Float(0.5 * m.adSpeedPercent / 100),
+                                duckVolume: Float(m.adDuckPercent / 100),
+                                announce: { m.announce($0) })
+                        } else {
+                            m.announce("No imported video yet. Import and describe a video first, then play it with descriptions.")
+                        }
+                    }
+                    Text("Plays the video here and speaks each scene description live at its moment, original sound ducked underneath. No export needed. Uses the Description voice, speed and ducking choices in Export below.")
+                    if let avPlayer = describedPlayer.player {
+                        VideoPlayer(player: avPlayer).frame(height: 220)
+                    }
+                    Text(describedPlayer.status).accessibilityLabel(describedPlayer.status)
+                    if !describedPlayer.currentDescription.isEmpty {
+                        Text("Describer: \(describedPlayer.currentDescription)")
+                    }
+                    if describedPlayer.isPlaying {
+                        Button("Pause described playback") { describedPlayer.pause() }
+                    } else if describedPlayer.player != nil {
+                        Button("Resume described playback") { describedPlayer.resume() }
+                    }
+                    Button("Back 10 seconds") { describedPlayer.seek(by: -10) }
+                    Button("Forward 10 seconds") { describedPlayer.seek(by: 10) }
+                    Button("Stop described playback") { describedPlayer.stop() }
                 }
                 Section("Export") {
                     Button("Export audio-described video, spoken descriptions") { Task { await m.exportDescribedVideo(spoken: true) } }
@@ -335,8 +366,8 @@ struct ContentView: View {
                     }
                 }
                 Section("Diagnostics") {
-                    Text("Version 1.6.1 build 12. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
-                    Text("Honest limits: SmolVLM2 256M is small and simple; 2.2B is better but slower and needs about 1.7 GB download. Apple FastVLM MLX cannot run until an MLX runtime is bundled in a future signed build. Audio-described export speaks scene descriptions with an on-device voice and ducks the original sound; descriptions are only as good as the scene descriptions, long descriptions may start a little late so they never overlap, and long videos take a while to export. Not yet verified on device until Charlie tests it.")
+                    Text("Version 1.7.0 build 13. Bundled llama.cpp + libmtmd runtime; downloaded SmolVLM2 GGUF describes frames. On-device Vision OCR and classification fallback, on-device speech if available. No cloud, no uploads, ship-empty models. LiveContainer: normal app, import via Files.")
+                    Text("Honest limits: SmolVLM2 256M is small and simple; 2.2B is better but slower and needs about 1.7 GB download. Apple FastVLM MLX cannot run until an MLX runtime is bundled in a future signed build. Play video with descriptions speaks scene descriptions live with ducking, no export needed. Audio-described export records the voice in short chunks with stall detection, default-voice fallback and skip-not-fail, so one stuck description no longer times out the whole export; descriptions are only as good as the scene descriptions, long descriptions may start a little late so they never overlap, and long videos take a while to export. Not yet verified on device until Charlie tests it.")
                 }
             }.navigationTitle("Scene Descriptus")
             .fileImporter(isPresented: $importing, allowedContentTypes: Self.videoTypes) { r in

@@ -76,25 +76,74 @@ enum DescribedVideoExporter {
         // 1. Render the describer's voice, one file per cue.
         let adCues = options.spokenDescription ? audioDescriptionCues(cues) : []
         if options.spokenDescription && adCues.isEmpty { throw ExportError.noDescriptions }
-        var rendered: [(cue: Cue, file: URL, seconds: Double)] = []
+        var rendered: [(cue: Cue, cueIndex: Int, file: URL, seconds: Double)] = []
+        var renderSkipped = 0
         var tempDir: URL? = nil
         if !adCues.isEmpty {
             let dir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("SceneAD-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             tempDir = dir
-            let voice = options.voiceIdentifier.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+            // Rendering to file can stall if the audio session is inactive
+            // or the chosen voice is not downloaded. Activate a spoken-audio
+            // session, preflight the voice with a short line, and fall back
+            // to the system default voice instead of timing out.
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            var voice = options.voiceIdentifier.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
                 ?? availableVoices().first
             stage("Recording the description voice, \(adCues.count) descriptions"
-                  + (voice.map { ", voice \($0.name)" } ?? "") + ".")
+                  + (voice.map { ", voice \($0.name)" } ?? "") + ". Checking the voice first.")
+            let probe = dir.appendingPathComponent("probe.caf")
+            do {
+                _ = try await renderSpeech(text: "Scene description.", voice: voice,
+                                           rate: options.rate, to: probe, stallSeconds: 12,
+                                           heartbeat: {})
+            } catch {
+                stage("That description voice did not answer, so the system default voice will be used instead. Export continues.")
+                voice = AVSpeechSynthesisVoice(language: "en-AU") ?? AVSpeechSynthesisVoice(language: "en-US")
+                _ = try await renderSpeech(text: "Scene description.", voice: voice,
+                                           rate: options.rate, to: probe, stallSeconds: 12,
+                                           heartbeat: {})
+            }
             for (i, cue) in adCues.enumerated() {
-                let file = dir.appendingPathComponent("ad-\(i).caf")
-                let seconds = try await renderSpeech(text: cue.text, voice: voice,
-                                                     rate: options.rate, to: file)
-                rendered.append((cue, file, seconds))
+                // Short chunks render reliably; one stuck description is
+                // retried once, then skipped loudly, never killing export.
+                let chunks = speechChunks(cue.text)
+                var cueRendered = false
+                for (j, chunk) in chunks.enumerated() {
+                    let file = dir.appendingPathComponent("ad-\(i)-\(j).caf")
+                    var seconds: Double? = nil
+                    for attempt in 0..<2 {
+                        do {
+                            seconds = try await renderSpeech(
+                                text: chunk,
+                                voice: attempt == 0 ? voice : AVSpeechSynthesisVoice(language: "en-AU"),
+                                rate: options.rate, to: file, stallSeconds: 25,
+                                heartbeat: {
+                                    stage("Still recording description \(i + 1) of \(adCues.count). The voice is working, please wait.")
+                                })
+                            break
+                        } catch {
+                            if attempt == 0 {
+                                stage("Description \(i + 1) stalled, retrying with the default voice.")
+                            } else {
+                                stage("Description \(i + 1) could not be recorded and will be skipped: \(error.localizedDescription)")
+                            }
+                        }
+                    }
+                    if let seconds {
+                        rendered.append((cue, i, file, seconds))
+                        cueRendered = true
+                    }
+                }
+                if !cueRendered { renderSkipped += 1 }
                 if (i + 1) % 5 == 0 || i + 1 == adCues.count {
                     stage("Recording description voice, \(i + 1) of \(adCues.count).")
                 }
+            }
+            if rendered.isEmpty {
+                throw ExportError.speechRenderFailed("the description voice could not record any description. Try a different Description voice, then export again, or use Play video with descriptions instead.")
             }
         }
         defer { if let tempDir { try? FileManager.default.removeItem(at: tempDir) } }
@@ -120,7 +169,8 @@ enum DescribedVideoExporter {
                                      durations: rendered.map { $0.seconds },
                                      videoDuration: durationSeconds)
         var spokenIntervals: [(start: Double, end: Double)] = []
-        var spoken = 0, shifted = 0, skipped = 0
+        var spokenCues = Set<Int>()
+        var shifted = 0, skipped = renderSkipped
         if !rendered.isEmpty {
             guard let compAD = composition.addMutableTrack(withMediaType: .audio,
                                                            preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -140,11 +190,13 @@ enum DescribedVideoExporter {
                     try compAD.insertTimeRange(range, of: adTrack,
                                                at: CMTime(seconds: start, preferredTimescale: 600))
                 } catch { skipped += 1; continue }
-                spoken += 1
-                if start > item.cue.start + 0.5 { shifted += 1 }
+                if !spokenCues.contains(item.cueIndex) {
+                    spokenCues.insert(item.cueIndex)
+                    if start > item.cue.start + 0.5 { shifted += 1 }
+                }
                 spokenIntervals.append((start, start + usable))
             }
-            if spoken == 0 {
+            if spokenCues.isEmpty {
                 throw ExportError.speechRenderFailed("the description voice could not be placed in the video")
             }
         }
@@ -263,34 +315,47 @@ enum DescribedVideoExporter {
                                            ?? "export ended with status \(session.status.rawValue)")
         }
         progress(1)
-        return ExportResult(url: output, spokenCount: spoken,
+        return ExportResult(url: output, spokenCount: spokenCues.count,
                       shiftedCount: shifted, skippedCount: skipped)
     }
 
-    /// Render one utterance to a CAF file; returns its length in seconds.
+    /// Render one short chunk to a CAF file; returns its length in
+    /// seconds. Stall detection: if no audio buffers arrive for
+    /// `stallSeconds`, fail fast so the caller can retry/skip instead of
+    /// waiting out a long blind timeout. A heartbeat keeps progress
+    /// spoken while a slow voice works.
     private static func renderSpeech(text: String, voice: AVSpeechSynthesisVoice?,
-                                     rate: Float, to file: URL) async throws -> Double {
+                                     rate: Float, to file: URL, stallSeconds: Double,
+                                     heartbeat: @escaping () -> Void) async throws -> Double {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = min(max(rate, AVSpeechUtteranceMinimumSpeechRate),
                              AVSpeechUtteranceMaximumSpeechRate)
         utterance.volume = 1
         let synth = AVSpeechSynthesizer()
+        let ceiling = speechRenderTimeoutSeconds(chars: text.count)
         return try await withCheckedThrowingContinuation { (done: CheckedContinuation<Double, Error>) in
+            let lock = NSLock()
             var audioFile: AVAudioFile? = nil
             var frames: AVAudioFramePosition = 0
             var sampleRate = 22050.0
             var finished = false
+            var lastBuffer = Date()
+            let started = Date()
+            var lastHeartbeat = Date()
             func finish(_ result: Swift.Result<Double, Error>) {
-                if finished { return }
+                lock.lock()
+                if finished { lock.unlock(); return }
                 finished = true
+                lock.unlock()
+                if case .failure = result { synth.stopSpeaking(at: .immediate) }
                 done.resume(with: result)
             }
             synth.write(utterance) { buffer in
                 _ = synth // keep the synthesizer alive until rendering ends
                 guard let pcm = buffer as? AVAudioPCMBuffer else { return }
+                lock.lock(); lastBuffer = Date(); lock.unlock()
                 if pcm.frameLength == 0 {
-                    // Empty buffer: rendering is complete.
                     audioFile = nil // close the file before it is read back
                     if frames > 0 {
                         finish(.success(Double(frames) / sampleRate))
@@ -312,11 +377,34 @@ enum DescribedVideoExporter {
                         "could not save the description voice: \(error.localizedDescription)")))
                 }
             }
-            // A stuck voice must fail loudly, never hang the export.
-            DispatchQueue.global().asyncAfter(deadline: .now() + 120) {
-                finish(.failure(ExportError.speechRenderFailed(
-                    "the description voice timed out rendering: \(text)")))
+            // Watchdog: stall or ceiling fails loudly, never hangs export.
+            func watchdog() {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+                    lock.lock()
+                    let isFinished = finished
+                    let idle = Date().timeIntervalSince(lastBuffer)
+                    lock.unlock()
+                    if isFinished { return }
+                    let elapsed = Date().timeIntervalSince(started)
+                    if idle > stallSeconds {
+                        finish(.failure(ExportError.speechRenderFailed(
+                            "the description voice stopped responding while recording: \(text)")))
+                        return
+                    }
+                    if elapsed > ceiling {
+                        finish(.failure(ExportError.speechRenderFailed(
+                            "the description voice timed out recording: \(text)")))
+                        return
+                    }
+                    lock.lock()
+                    let sinceHeartbeat = Date().timeIntervalSince(lastHeartbeat)
+                    if sinceHeartbeat > 14 { lastHeartbeat = Date() }
+                    lock.unlock()
+                    if sinceHeartbeat > 14 { heartbeat() }
+                    watchdog()
+                }
             }
+            watchdog()
         }
     }
 }
